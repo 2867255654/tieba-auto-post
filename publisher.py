@@ -19,12 +19,13 @@ from config import cfg, OUTPUT_DIR
 
 TIEBA = "https://tieba.baidu.com"
 
-# 段落分隔符。
-# 实测结论（2026-10，见 _format_content 注释）：requests 走的 /f/commit/thread/add
-# 会把正文里的换行符、行分隔符、尖括号**全部清除**，只能存成一整行惰性文本，
-# 因此这里只能用 \n（服务端会吞掉，不报错也不会换行）。
-# 真正能换行的只有浏览器通道（新接口 /c/c/thread/add_pc）。
-PARA_SEP = "\n"
+# requests 通道的段落分隔符。
+# 实测（2026-10）：/f/commit/thread/add 会把正文里的换行符（\n / \r\n / U+2028）
+# 和尖括号**全部清除**，只存成一整行惰性文本 —— 换行在这个接口上无解。
+# 既然换行会被吞，就主动用可见的全角竖线分隔各段，保证挤成一行时仍然读得清：
+#   开场白｜1. xxx（来源：游研社）｜2. xxx（来源：触乐）｜今日锐评：xxx｜【收尾梗】xxx
+# 若将来改走浏览器通道（新接口 /c/c/thread/add_pc 认换行），把这里改回 "\n" 即可。
+PARA_SEP = "｜"
 
 HEADERS = {
     "User-Agent": (
@@ -120,6 +121,9 @@ def _format_content(content: str, images: list | None = None) -> str:
 
     要真换行（以及将来要发图），只能用浏览器通道 —— 页面自己算 jt/sign，
     打到新接口 /c/c/thread/add_pc，那里才认 \\n。见 _browser_flow。
+
+    既然换行会被吞掉，这里就主动用 PARA_SEP（全角竖线）把各段隔开，
+    让正文挤成一行时依然分得清条目边界。
     """
     text = _sanitize_for_tieba(content or "")
     lines = [ln.strip() for ln in re.split(r"\r\n|\r|\n", text)]
