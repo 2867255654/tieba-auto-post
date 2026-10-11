@@ -18,6 +18,14 @@ import requests
 from config import cfg, OUTPUT_DIR
 
 TIEBA = "https://tieba.baidu.com"
+
+# 段落分隔符。
+# 实测结论（2026-10，见 _format_content 注释）：requests 走的 /f/commit/thread/add
+# 会把正文里的换行符、行分隔符、尖括号**全部清除**，只能存成一整行惰性文本，
+# 因此这里只能用 \n（服务端会吞掉，不报错也不会换行）。
+# 真正能换行的只有浏览器通道（新接口 /c/c/thread/add_pc）。
+PARA_SEP = "\n"
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -94,26 +102,69 @@ def _sanitize_for_tieba(text: str) -> str:
 
 
 def _format_content(content: str, images: list | None = None) -> str:
-    """把普通正文转成贴吧富文本格式 [[0,1,"段落"], ...]，可选插入配图。
+    """整理正文，供 **requests 通道**（老接口）提交。
 
-    贴吧发帖接口要求 content 字段是这种 JSON 数组字符串；直接传纯文本会被服务器拒绝。
-    images 为 [{'pic_id','width','height'}]；第一张放最前（当帖子封面/列表缩略图），其余放末尾。
+    【实测结论，2026-10：老接口无法换行，这是接口限制，不是参数问题】
+    在 /f/commit/thread/add 上逐个试过下面这些写法，全部失败：
+
+        纯文本 + \\n                 -> 发出成功，换行被服务端吞掉，渲染成一行
+        <br>                        -> no=2000（任何 < 都被拒，这也是之前发帖失败的根因）
+        [[0,1,"段落"]]               -> 发出成功，页面原样显示成 JSON 文本
+        [{"type":0,"text":"..."}]   -> 发出成功，页面原样显示成 JSON 文本
+        rich_text=1 + \\n            -> 发出成功，换行照样被吞
+        U+2028 行分隔符             -> 发出成功，被过滤
+        is_pictxt=1 + ext + \\n      -> 发出成功，换行被吞
+
+    即：老接口把 content 当**惰性纯文本**存储，不做任何富文本解析，
+    换行/图片标记 #(pic,...) 在它这里都不会生效。
+
+    要真换行（以及将来要发图），只能用浏览器通道 —— 页面自己算 jt/sign，
+    打到新接口 /c/c/thread/add_pc，那里才认 \\n。见 _browser_flow。
     """
-    paragraphs = [p.strip() for p in content.split("\n") if p.strip()]
-    if not paragraphs:
-        paragraphs = [content]
-    # 实测：只给数组分段，贴吧渲染时不会换行；必须在每段文本末尾补 \n 才会真正换行。
-    # 同时清洗尖括号（见 _sanitize_for_tieba，这是 no=2000 的真正元凶）。
-    arr = [[0, 1, _sanitize_for_tieba(p) + "\n"] for p in paragraphs]
+    text = _sanitize_for_tieba(content or "")
+    lines = [ln.strip() for ln in re.split(r"\r\n|\r|\n", text)]
+    paras = [ln for ln in lines if ln]
+    if not paras:
+        paras = [text.strip()]
     if images:
-        pic_paras = [
-            [0, 1, f"#(pic,{im['pic_id']},{im['width']},{im['height']})\n"] for im in images
-        ]
-        arr = pic_paras[:1] + arr + pic_paras[1:]
-    # 保持中文原样（ensure_ascii=False）。实测发帖 body 里 title/content 的 UTF-8 百分号
-    # 编码完全正确（%E8%90%BD%E5%B9%95 = "落幕"），回显里的乱码是服务端侧编码问题，
-    # 不是我们发错；改成 \uXXXX 反而会让正文显示成转义字面量。
-    return json.dumps(arr, ensure_ascii=False, separators=(",", ":"))
+        pics = [f"#(pic,{im['pic_id']},{im['width']},{im['height']})" for im in images]
+        paras = pics[:1] + paras + pics[1:]
+    return PARA_SEP.join(paras)
+
+
+def _build_post_data(
+    fid: int,
+    forum_name: str,
+    title: str,
+    content: str,
+    tbs: str,
+    images: list | None = None,
+) -> dict:
+    """按浏览器真实发帖 payload 组装表单字段（2026-10 抓包对齐）。
+
+    与真实 payload 的唯一差别：这里不带 jt / sign（浏览器 JS 实时生成的
+    行为签名，脚本算不出，老接口 /f/commit/thread/add 也不需要）。
+    """
+    return {
+        "ie": "utf-8",
+        "fid": fid,
+        "kw": forum_name,
+        "title": _sanitize_for_tieba(title),
+        "content": _format_content(content, images),
+        "tbs": tbs,
+        # —— 以下字段照抄浏览器抓包 ——
+        "is_hide": "0",
+        "is_pictxt": "1",
+        "content_statement": "",
+        "ext": json.dumps(
+            {"is_hide": "0", "needImage": "1", "content_statement": ""},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ),
+        "subapp_type": "pc",
+        "_client_type": "20",
+        "__type__": "thread",
+    }
 
 
 def _headers(extra: dict | None = None) -> dict:
@@ -552,23 +603,10 @@ def post_thread(
     tbs: str,
     images: list | None = None,
 ) -> dict:
-    # 恢复为完整参数字段（排查期曾精简，但已确认参数与 no=2000 无关）。
-    # rich_text=1 为富文本声明，换行与 #(pic,...) 图片标记依赖它。
-    data = {
-        "ie": "utf-8",
-        "fid": fid,
-        "kw": forum_name,
-        "is_video": "false",
-        "src": "1",
-        "rich_text": "1",
-        "title": _sanitize_for_tieba(title),
-        "content": _format_content(content, images),
-        "tbs": tbs,
-        "vericode": "",  # 正常无验证码时留空；触发验证码需人工处理
-        "vote_info": "",
-        "post_source": "1",
-        "__type__": "thread",
-    }
+    # 字段按浏览器真实发帖 payload 对齐（见 _build_post_data）。
+    # 早期版本传的 rich_text=1 + 富文本数组已被证伪：服务端当纯文本处理，
+    # 会把 [[0,1,"..."]] 原样显示成 JSON，也不再依赖它换行。
+    data = _build_post_data(fid, forum_name, title, content, tbs, images=images)
     # 显式用 UTF-8 编码请求体，并在 Content-Type 里声明 charset：否则服务端可能按 GBK 解析，
     # 中文会变成乱码（"圆弧" -> "鍦嗘弧"），并可能被判定为参数无效（no=2000）。
     from urllib.parse import urlencode
@@ -757,7 +795,19 @@ def _post_via_browser(
 
 
 def _browser_flow(page, forum: str, title: str, content: str, image_urls) -> dict:
-    """打开吧首页 → 检查登录 → 点发贴 → 填标题正文 → 发表 → 判定结果。"""
+    """打开吧首页 → 检查登录 → 点发贴 → 填标题正文 → 发表 → 判定结果。
+
+    选择器与成功判定全部来自 2026-10 实测（贴吧 PC 版已改成 Quill 编辑器）：
+      · 发贴入口   .add-post .add-btn
+      · 编辑器     .ql-editor —— 页面上有 3 个：第 0 个是标题，第 1 个是正文
+      · 发布按钮   div.issue-btn（是 div，不是 button）
+      · 真实接口   POST /c/c/thread/add_pc（multipart，jt/sign 由页面 JS 现算）
+                   成功响应：{"msg":"发送成功","tid":"...","pid":"..."}
+
+    【重要】发帖成功后页面**不会**跳转到 /p/xxxx（SPA 行为），所以不能靠 URL 判断
+    成败 —— 旧实现就是在这里把成功误判成失败的。必须读接口响应。
+    正文换行靠按 Enter 产生独立段落，这是目前唯一验证可用的换行方式。
+    """
     url = f"{TIEBA}/f?kw={requests.utils.quote(forum)}"
     print(f"[publisher] 打开吧首页：{url}")
     page.goto(url, wait_until="domcontentloaded", timeout=45000)
@@ -771,6 +821,18 @@ def _browser_flow(page, forum: str, title: str, content: str, image_urls) -> dic
             "填入 .env 的 COOKIE_STRING（或 BDUSS/STOKEN）"
         )
 
+    # 0) 挂响应监听：真正的成败以 /c/c/thread/add_pc 的返回为准
+    captured: dict = {}
+
+    def _on_response(resp):
+        if "thread/add" in resp.url and "json" not in captured:
+            try:
+                captured["json"] = resp.json()
+            except Exception:  # noqa: BLE001
+                captured["text"] = resp.text()[:400]
+
+    page.on("response", _on_response)
+
     # 1) 点开发贴编辑器
     opened = False
     for sel in (".add-post .add-btn", ".button-wrapper--add-post", "text=发贴"):
@@ -783,89 +845,86 @@ def _browser_flow(page, forum: str, title: str, content: str, image_urls) -> dic
             continue
     if not opened:
         raise RuntimeError("找不到发帖入口（.add-post .add-btn），页面结构可能已改版")
-    page.wait_for_timeout(2500)
+    page.wait_for_timeout(3000)
 
-    # 2) 填标题（编辑器里的单行输入框）
-    title_box = None
-    for sel in (
-        "input[placeholder*='标题']",
-        ".post-title input",
-        "input.editor-title",
-        ".edui-body-container input",
-    ):
-        loc = page.locator(sel).first
-        try:
-            if loc.count() and loc.is_visible():
-                title_box = loc
-                break
-        except Exception:  # noqa: BLE001
-            continue
-    if title_box is None:
-        # 兜底：编辑器区域里第一个可见的 text 输入框
-        cand = page.locator("input[type='text']")
-        for i in range(min(cand.count(), 6)):
-            if cand.nth(i).is_visible():
-                title_box = cand.nth(i)
-                break
-    if title_box is None:
-        raise RuntimeError("找不到标题输入框")
+    # 2) 定位两个富文本编辑器：第 0 个标题、第 1 个正文
+    editors = page.locator(".ql-editor")
+    count = editors.count()
+    print(f"[publisher] 找到 {count} 个 .ql-editor")
+    if count < 2:
+        raise RuntimeError("没找到 Quill 编辑器（.ql-editor 少于 2 个），页面结构可能已改版")
+
+    title_box = editors.nth(0)
     title_box.click()
-    title_box.fill(title)
+    page.keyboard.type(title, delay=2)
     print(f"[publisher] 标题已填：{title}")
 
-    # 3) 填正文（富文本 contenteditable）
-    body_box = None
-    for sel in ("[contenteditable='true']", ".edui-body-container", "textarea"):
-        loc = page.locator(sel).first
-        try:
-            if loc.count() and loc.is_visible():
-                body_box = loc
-                break
-        except Exception:  # noqa: BLE001
-            continue
-    if body_box is None:
-        raise RuntimeError("找不到正文编辑区")
+    # 3) 填正文：逐行输入，行间按 Enter —— 这样编辑器会生成独立段落，换行才保得住
+    body_box = editors.nth(1)
     body_box.click()
-    # 富文本区用逐行输入，保证换行保留
     for i, line in enumerate(content.split("\n")):
         if i:
             page.keyboard.press("Enter")
         if line:
-            page.keyboard.type(line, delay=2)
-    print(f"[publisher] 正文已填（{len(content)} 字）")
+            page.keyboard.type(line, delay=1)
+    page.wait_for_timeout(500)
+    try:
+        html = page.evaluate('()=>document.querySelectorAll(".ql-editor")[1].innerHTML')
+        print(f"[publisher] 正文已填（{len(content)} 字），编辑器 HTML 片段：{html[:120]}")
+    except Exception:  # noqa: BLE001
+        print(f"[publisher] 正文已填（{len(content)} 字）")
 
-    # 4) 点“发表”
-    page.wait_for_timeout(600)
+    # 4) 点“发布”
     submitted = False
-    for sel in ("text=发表", "button:has-text('发表')", ".poster_submit", ".publish-btn"):
+    for sel in ("div.issue-btn", ".footer-safe-issue .center", ".footer-safe-issue", "text=发布"):
         try:
             page.click(sel, timeout=5000)
             submitted = True
-            print(f"[publisher] 已点击发表：{sel}")
+            print(f"[publisher] 已点击发布：{sel}")
             break
         except Exception:  # noqa: BLE001
             continue
     if not submitted:
-        raise RuntimeError("找不到“发表”按钮")
+        raise RuntimeError("找不到“发布”按钮（div.issue-btn）")
 
-    # 5) 判定结果：成功会跳转到帖子页 /p/xxxx
-    tid = ""
+    # 5) 等接口响应（不再等页面跳转 —— 它不会跳）
     for _ in range(20):
-        page.wait_for_timeout(1000)
-        m = re.search(r"/p/(\d+)", page.url)
-        if m:
-            tid = m.group(1)
+        if captured:
             break
+        page.wait_for_timeout(1000)
+
+    res = captured.get("json")
+    if isinstance(res, dict):
+        tid = str(res.get("tid") or "")
+        msg = str(res.get("msg") or "")
+        need_vcode = str((res.get("info") or {}).get("need_vcode") or "0")
+        print(f"[publisher] 发帖接口响应：msg={msg!r} tid={tid} need_vcode={need_vcode}")
+        if tid and tid != "0" and need_vcode in ("", "0"):
+            print(f"[publisher] ✅ 浏览器发帖成功，tid={tid}")
+            return {
+                "no": 0,
+                "err_code": 0,
+                "data": {
+                    "tid": tid,
+                    "fname": forum,
+                    "fid": res.get("forum_id"),
+                    "pid": res.get("pid"),
+                    "msg": msg,
+                },
+            }
+        return {
+            "no": res.get("error_code") or 2000,
+            "error": res.get("error_msg") or msg or "unknown",
+            "data": {"tid": tid, "fname": forum, "vcode": {"need_vcode": need_vcode}},
+        }
+
+    # 兜底：没抓到响应，只能看页面文案
     body_text = ""
     try:
         body_text = page.inner_text("body")[:400]
     except Exception:  # noqa: BLE001
         pass
-    if tid:
-        print(f"[publisher] ✅ 浏览器发帖成功，tid={tid}")
-        return {"no": 0, "err_code": 0, "data": {"tid": tid, "fname": forum}}
-
-    # 没跳转：尝试从页面文案判断失败原因
+    print(f"[publisher] 未捕获到发帖接口响应；页面文案：{body_text[:200]}")
     for kw in ("验证码", "频繁", "失败", "禁止", "删帖", "违规"):
         if kw in body_text:
             print(f"[publisher] ❌ 页面提示包含「{kw}」")
