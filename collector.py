@@ -70,7 +70,8 @@ def _extract_image(raw_html: str, entry: dict) -> str:
     return ""
 
 
-def _parse_date(entry: dict) -> datetime:
+def _parse_date(entry: dict) -> datetime | None:
+    """解析条目发布时间；没有时间戳时返回 None（由评分降权，不再冒充"最新"）。"""
     for key in ("published_parsed", "updated_parsed"):
         val = entry.get(key)
         if val:
@@ -78,7 +79,7 @@ def _parse_date(entry: dict) -> datetime:
                 return datetime(*val[:6], tzinfo=timezone.utc)
             except Exception:
                 pass
-    return _now()
+    return None
 
 
 def _download_parse(url: str, timeout: int):
@@ -142,7 +143,11 @@ def _dedupe(items: list) -> list:
 
 
 def _score(it: dict) -> float:
-    age_h = (_now() - it["published"]).total_seconds() / 3600
+    # 无时间戳条目：年龄不可知，给低分沉底（旧逻辑当"刚发布"会顶到榜首，混进旧闻）
+    published = it.get("published")
+    if published is None:
+        return 1.0
+    age_h = (_now() - published).total_seconds() / 3600
     s = max(0.0, float(cfg.max_age_hours) - age_h)  # 新鲜度
     # 游戏垂直媒体源（无论中英文）条目即游戏相关，给基础分，避免被语言过滤
     if it.get("game_source"):
@@ -208,7 +213,15 @@ def collect() -> list:
                 print(f"[collector] 源任务异常：{e}")
 
     cutoff = _now() - timedelta(hours=cfg.max_age_hours)
-    recent = [it for it in raw if it["published"] >= cutoff]
+    # 无时间戳条目保留（沉底排在最后），有时间戳但太旧的淘汰
+    recent = [
+        it
+        for it in raw
+        if it["published"] is None or it["published"] >= cutoff
+    ]
+    recent.sort(
+        key=lambda x: x["published"] is None
+    )  # None 沉底，不影响后续去重保序
     deduped = _dedupe(recent)
     for it in deduped:
         it["score"] = _score(it)

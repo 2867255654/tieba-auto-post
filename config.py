@@ -89,6 +89,23 @@ class Config:
     # 发帖前随机延迟上限（秒），降低风控命中
     delay_seconds: float = float(os.getenv("DELAY_SECONDS", "3"))
 
+    # 运行结果通知（webhook POST，支持 Server酱/钉钉/飞书机器人等）。
+    # WEBHOOK_MODE：off=不通知（默认）；failure=只在发帖失败时通知；always=成败都通知。
+    # WEBHOOK_URL 留空则无论如何都不通知。
+    webhook_url: str = os.getenv("WEBHOOK_URL", "")
+    webhook_mode: str = os.getenv("WEBHOOK_MODE", "off").strip().lower() or "off"
+
+    # output/ 下旧草稿与响应日志的保留天数；过期的自动清理，避免无限堆积。
+    # 设 0 关闭清理。
+    output_retain_days: int = int(os.getenv("OUTPUT_RETAIN_DAYS", "30"))
+
+    # 配图模式：
+    #   off  = 不带图（默认）
+    #   url  = 正文末尾放外链图片 URL —— 服务端只当文本存；实测会触发删帖，不推荐
+    #   app  = 移动端客户端通道：图片上传到客户端图床，正文插 #(pic,...) 标记，
+    #          客户端原生解析成图片。**唯一实测可用的带图方式**，需要 BDUSS。
+    image_mode: str = (os.getenv("IMAGE_MODE") or "off").strip().lower() or "off"
+
     sources: list = field(default_factory=list)
 
 

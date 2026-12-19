@@ -1,16 +1,20 @@
 # 贴吧游戏资讯每日摘抄 —— 云端定时运行
 # 触发：每天定时（北京时间 10:00 / UTC 02:00）+ 手动 workflow_dispatch
-# 安全：默认草稿模式（POST_MODE 未开），敏感项（BDUSS / LLM key）走加密 Secrets，绝不进仓库。
-#       LLM（梗式润色）默认接 智谱 GLM-4-Flash（免费模型）：在 Secrets 设 LLM_API_KEY=智谱 API Key 即可。
-#       （GitHub Models 免费端点 models.github.ai 于 2026-10 实测已不可用：只返回纯文本 "OK"，故弃用。）
-#       要真发帖，需在 Secrets 设 POST_MODE=1 及 BDUSS 等登录态；并在 Variables 设 FORUM_NAMES。
+#
+# 发帖通道：移动端客户端接口（IMAGE_MODE=app）
+#   - 图片先上传到客户端图床拿 pic_id，正文插 #(pic,...) 标记，客户端原生解析成图片
+#   - 发帖走 protobuf 格式（/c/c/thread/add?cmd=309730&format=protobuf）
+#   - 需要 BDUSS（用于登录取风控字段 z_id/client_id/sample_id/tbs/cuid）
+#
+# 安全：敏感项（BDUSS / LLM key）走加密 Secrets，绝不进仓库。
+#      LLM 默认接 智谱 GLM-4-Flash（免费模型）：在 Secrets 设 LLM_API_KEY=智谱 API Key 即可。
+#      要真发帖，需在 Secrets 设 POST_MODE=1、BDUSS；在 Variables 设 FORUM_NAMES、IMAGE_MODE。
 
 name: 贴吧游戏资讯每日摘抄
 
 on:
   # 定时触发：每天 UTC 02:00 = 北京时间 10:00
-  # 注意：GitHub 的 schedule 不保证准时（高负载时可能延迟甚至丢弃），只作备份；
-  #       要稳定发帖，请以本地任务计划（双击 setup_task.bat 注册）为主。
+  # 注意：GitHub 的 schedule 不保证准时（高负载时可能延迟甚至丢弃）。
   schedule:
     - cron: "0 2 * * *"
   # 手动触发：在 Actions 页面点「Run workflow」
@@ -22,7 +26,7 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: 拉取代码
         uses: actions/checkout@v4
@@ -48,25 +52,22 @@ jobs:
           DELAY_SECONDS: ${{ vars.DELAY_SECONDS || '3' }}
           # LLM：默认接 智谱 GLM-4-Flash（免费模型）；可用 Variables 覆盖成别家（DeepSeek / Groq 等）
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL || 'https://open.bigmodel.cn/api/paas/v4' }}
-          # 默认免费版 glm-4-flash；想要更好的文案质量可在 Variables 覆盖为 glm-4-air（约 0.5 元/百万 token）
           LLM_MODEL: ${{ vars.LLM_MODEL || 'glm-4-flash' }}
+          # 配图模式：app = 移动端客户端通道（唯一实测能渲染图片的通道）
+          IMAGE_MODE: ${{ vars.IMAGE_MODE || 'app' }}
+          IMAGE_COUNT: ${{ vars.IMAGE_COUNT || '2' }}
           # 敏感项（账号钥匙 / API 密钥）走加密 Secrets
-          # 【推荐】COOKIE_STRING：从浏览器 F12 整串复制的完整 Cookie（含 BDUSS/STOKEN/BAIDUID 等）。
-          # 只填 BDUSS 往往不够 —— 百度会校验设备指纹，本地方案已验证必须用整串才能登录成功。
-          # 填了 COOKIE_STRING 后，下面的单字段 Cookie 可留空。
-          COOKIE_STRING: ${{ secrets.COOKIE_STRING }}
+          # 【必需】BDUSS：客户端通道靠它登录取风控字段（z_id/client_id/sample_id/tbs/cuid）
           BDUSS: ${{ secrets.BDUSS }}
-          # LLM 密钥：填智谱 API Key；留空则自动回退到内置兜底摘要
-          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-          # 贴吧登录态补充 Cookie（本地验证发帖必需，缺一不可）
+          # 【可选】完整 Cookie 串：STOKEN 等辅助字段（不上传图片时用不到）
+          COOKIE_STRING: ${{ secrets.COOKIE_STRING }}
           STOKEN: ${{ secrets.STOKEN }}
           BDUSS_BFESS: ${{ secrets.BDUSS_BFESS }}
           BAIDUID: ${{ secrets.BAIDUID }}
           BAIDUID_BFESS: ${{ secrets.BAIDUID_BFESS }}
-          # 配图开关：贴吧老发帖接口不解析图片标记（实测两端都不显示），故固定关闭，只发纯文字。
-          # 想恢复配图时把 Variables 里的 ENABLE_IMAGES 设为 1。
-          ENABLE_IMAGES: ${{ vars.ENABLE_IMAGES || '0' }}
-          # 发帖开关：默认 '0'（草稿预览）。要真发，在 Secrets 设 POST_MODE=1 并填 BDUSS 及上述 Cookie
+          # LLM 密钥：填智谱 API Key；留空则自动回退到内置兜底摘要
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          # 发帖开关：默认 '0'（草稿预览）。要真发，在 Secrets 设 POST_MODE=1
           POST_MODE: ${{ secrets.POST_MODE || '0' }}
         run: python main.py
 

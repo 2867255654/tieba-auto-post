@@ -23,7 +23,7 @@ TIEBA = "https://tieba.baidu.com"
 # 实测（2026-10）：/f/commit/thread/add 会把正文里的换行符（\n / \r\n / U+2028）
 # 和尖括号**全部清除**，只存成一整行惰性文本 —— 换行在这个接口上无解。
 # 既然换行会被吞，就主动用可见的全角竖线分隔各段，保证挤成一行时仍然读得清：
-#   开场白｜1. xxx（来源：游研社）｜2. xxx（来源：触乐）｜今日锐评：xxx｜【收尾梗】xxx
+#   开场白｜1. xxx｜2. xxx｜今日锐评：xxx｜【收尾梗】xxx
 # 若将来改走浏览器通道（新接口 /c/c/thread/add_pc 认换行），把这里改回 "\n" 即可。
 PARA_SEP = "｜"
 
@@ -102,37 +102,42 @@ def _sanitize_for_tieba(text: str) -> str:
     return text.replace("<", "＜").replace(">", "＞")
 
 
-def _format_content(content: str, images: list | None = None) -> str:
-    """整理正文，供 **requests 通道**（老接口）提交。
+def _format_content(
+    content: str,
+    images: list | None = None,
+    image_urls: list | None = None,
+) -> str:
+    """整理正文，供 **requests 通道**（老接口 /f/commit/thread/add）提交。
 
-    【实测结论，2026-10：老接口无法换行，这是接口限制，不是参数问题】
-    在 /f/commit/thread/add 上逐个试过下面这些写法，全部失败：
+    【换行】实测（2026-10）：老接口会把 content 当惰性纯文本存储，正文里的 \\n
+    一律被吞，渲染成一行。曾逐个试过 <br> / [[0,1,"..."]] / rich_text=1 /
+    U+2028，全部无效或被原样显示成 JSON 文本。
+    → 所以段落之间用 PARA_SEP（全角竖线）显式分隔，挤成一行时仍分得清条目边界。
 
-        纯文本 + \\n                 -> 发出成功，换行被服务端吞掉，渲染成一行
-        <br>                        -> no=2000（任何 < 都被拒，这也是之前发帖失败的根因）
-        [[0,1,"段落"]]               -> 发出成功，页面原样显示成 JSON 文本
-        [{"type":0,"text":"..."}]   -> 发出成功，页面原样显示成 JSON 文本
-        rich_text=1 + \\n            -> 发出成功，换行照样被吞
-        U+2028 行分隔符             -> 发出成功，被过滤
-        is_pictxt=1 + ext + \\n      -> 发出成功，换行被吞
+    【图片】requests 老接口**不解析 #(pic,...) 标记**（2026-12-18 实测复现）：
+    用 is_pictxt=1 payload 发到 Epic 吧，服务端返回 no=0 发帖成功，但帖子页面
+    DOM 里 `#(pic,` 原样存在，贴吧把它当**纯文本**显示（帖子末尾一行代码文字）。
+    payload 变体（minimal / is_hide / 小写 kw / 带 ext）均无差别。
+    → 所以绝不能把 pic_id 标记塞进正文。
 
-    即：老接口把 content 当**惰性纯文本**存储，不做任何富文本解析，
-    换行/图片标记 #(pic,...) 在它这里都不会生效。
-
-    要真换行（以及将来要发图），只能用浏览器通道 —— 页面自己算 jt/sign，
-    打到新接口 /c/c/thread/add_pc，那里才认 \\n。见 _browser_flow。
-
-    既然换行会被吞掉，这里就主动用 PARA_SEP（全角竖线）把各段隔开，
-    让正文挤成一行时依然分得清条目边界。
+    【可行方案：外链图片 URL】正文里直接放图片的完整 URL，贴吧**客户端**会
+    自行渲染成图片（服务端只把 URL 当普通文本存进 content，不做转存）。
+    实测该方式发帖成功（no=0，tid 正常返回）。
+    → 外链 URL 单独成段（不与正文粘连），放在正文之后。
+    → 【限制】① 源站图多有防盗链（Referer 校验），客户端可能加载不出来，
+      表现为仍是裸 URL；② 客户端行为，网页版未必同样渲染。
+      因此默认关闭（IMAGE_MODE=url），需显式开启。
     """
     text = _sanitize_for_tieba(content or "")
     lines = [ln.strip() for ln in re.split(r"\r\n|\r|\n", text)]
     paras = [ln for ln in lines if ln]
     if not paras:
         paras = [text.strip()]
-    if images:
-        pics = [f"#(pic,{im['pic_id']},{im['width']},{im['height']})" for im in images]
-        paras = pics[:1] + paras + pics[1:]
+    # 外链图片：单独成段，放在正文之后
+    for u in (image_urls or []):
+        u = (u or "").strip()
+        if u.startswith("http://") or u.startswith("https://"):
+            paras.append(u)
     return PARA_SEP.join(paras)
 
 
@@ -143,6 +148,7 @@ def _build_post_data(
     content: str,
     tbs: str,
     images: list | None = None,
+    image_urls: list | None = None,
 ) -> dict:
     """按浏览器真实发帖 payload 组装表单字段（2026-10 抓包对齐）。
 
@@ -154,7 +160,7 @@ def _build_post_data(
         "fid": fid,
         "kw": forum_name,
         "title": _sanitize_for_tieba(title),
-        "content": _format_content(content, images),
+        "content": _format_content(content, images, image_urls),
         "tbs": tbs,
         # —— 以下字段照抄浏览器抓包 ——
         "is_hide": "0",
@@ -547,6 +553,23 @@ def download_image(url: str, timeout: int = 20) -> bytes | None:
     return None
 
 
+def _guess_image_type(image_bytes: bytes, filename: str = "pic.jpg") -> tuple[str, str]:
+    """按图片magic bytes判断真实格式，返回 (mime, 文件名)。
+
+    源站图有 png / jpg / webp / gif 多种，写死 image/jpeg 可能让贴吧图床
+    按错误格式存图（后缀与内容不符，客户端可能不渲染）。这里按实际字节判断。
+    """
+    if image_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png", "pic.png"
+    if image_bytes[:3] == b"\xff\xd8\xff":
+        return "image/jpeg", "pic.jpg"
+    if image_bytes[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif", "pic.gif"
+    if image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+        return "image/webp", "pic.webp"
+    return "image/jpeg", filename
+
+
 def upload_image(
     session: requests.Session,
     fid: int,
@@ -568,10 +591,11 @@ def upload_image(
         f"?tbs={requests.utils.quote(str(tbs))}&fid={fid}&save_yun_album=1"
     )
     headers = _headers({"Referer": f"{TIEBA}/f?kw={fid}", "Origin": "https://tieba.baidu.com"})
+    mime, fname = _guess_image_type(image_bytes, filename)
     try:
         r = session.post(
             url,
-            files={"file": (filename, image_bytes, "image/jpeg")},
+            files={"file": (fname, image_bytes, mime)},
             headers=headers,
             cookies=_cookies(),
             timeout=45,
@@ -606,11 +630,13 @@ def post_thread(
     content: str,
     tbs: str,
     images: list | None = None,
+    image_urls: list | None = None,
 ) -> dict:
     # 字段按浏览器真实发帖 payload 对齐（见 _build_post_data）。
     # 早期版本传的 rich_text=1 + 富文本数组已被证伪：服务端当纯文本处理，
     # 会把 [[0,1,"..."]] 原样显示成 JSON，也不再依赖它换行。
-    data = _build_post_data(fid, forum_name, title, content, tbs, images=images)
+    data = _build_post_data(fid, forum_name, title, content, tbs,
+                             images=images, image_urls=image_urls)
     # 显式用 UTF-8 编码请求体，并在 Content-Type 里声明 charset：否则服务端可能按 GBK 解析，
     # 中文会变成乱码（"圆弧" -> "鍦嗘弧"），并可能被判定为参数无效（no=2000）。
     from urllib.parse import urlencode
@@ -997,9 +1023,23 @@ def publish(
     image_urls: list | None = None,
 ):
     forum = forum_name or cfg.forum_names[0]
-    should_post = (cfg.post_mode if dry_run is None else (not dry_run)) and bool(cfg.bduss)
+    # 登录态判定：
+    #   - 客户端通道（IMAGE_MODE=app）必须有 BDUSS（aiotieba 用它登录取风控字段）
+    #   - 网页/浏览器通道：COOKIE_STRING（推荐，整串复制）或 BDUSS 任一存在即可
+    # 【修正】旧逻辑只看 BDUSS，导致「只配了 COOKIE_STRING」的推荐配法下
+    # 即使 POST_MODE=1 也只会存草稿、静默不发帖。
+    if cfg.image_mode == "app":
+        has_login = bool(cfg.bduss)
+    else:
+        has_login = bool(cfg.bduss or cfg.cookie_string or _AUTH_STATE.exists())
+    should_post = (cfg.post_mode if dry_run is None else (not dry_run)) and has_login
 
     if not should_post:
+        if cfg.post_mode and not has_login:
+            print(
+                "[publisher] POST_MODE=1 但没有任何登录态"
+                "（COOKIE_STRING / BDUSS / .auth_state.json 均缺失）→ 只存草稿"
+            )
         ts = time.strftime("%Y%m%d_%H%M%S")
         safe = re.sub(r'[\\/:*?"<>|]', "_", forum)
         path = OUTPUT_DIR / f"draft_{safe}_{ts}.txt"
@@ -1011,6 +1051,52 @@ def publish(
         print(f"[publisher] 标题：{title}")
         print(f"[publisher] 正文预览：\n{content[:600]}")
         return {"dry_run": True, "path": str(path)}
+
+    # 客户端通道（带图发帖）：IMAGE_MODE=app
+    # 走移动端 App 接口，content 里的 #(pic,...) 会被客户端原生解析成图片。
+    if cfg.image_mode == "app":
+        try:
+            from tieba_app import TiebaAppClient, download_and_upload
+
+            with TiebaAppClient(cfg.bduss, cfg.stoken) as app_client:
+                pics = []
+                for u in (image_urls or [])[:2]:
+                    if not u:
+                        continue
+                    up = download_and_upload(u, app_client)
+                    if up:
+                        pics.append(up)
+                if pics:
+                    print(f"[publisher] 已上传 {len(pics)} 张配图到客户端图床")
+
+                # 取 fid：客户端接口同样需要吧 ID
+                s = _create_session()
+                fid, canonical = get_fid(s, forum)
+                if not fid:
+                    raise RuntimeError(f"无法获取「{forum}」的 fid")
+                kw = canonical or forum
+                res = app_client.add_thread(fid, kw, title, content, pics=pics)
+                print(f"[publisher] 发帖响应：{res}")
+                data = res.get("data") or {}
+                tid = str(data.get("tid") or "")
+                print(
+                    f"[publisher] {'✅ 发帖成功' if tid else '⚠️ 已提交'}"
+                    f"{' tid=' + tid if tid else ''}"
+                )
+                (OUTPUT_DIR / f"post_response_{time.strftime('%Y%m%d_%H%M%S')}.txt").write_text(
+                    str(res), encoding="utf-8"
+                )
+                return res
+        except Exception as e:  # noqa: BLE001
+            print(f"[publisher] 客户端发帖失败（{forum}）：{type(e).__name__}: {e}")
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            safe = re.sub(r'[\\/:*?"<>|]', "_", forum)
+            fallback = OUTPUT_DIR / f"draft_{safe}_{ts}.txt"
+            fallback.write_text(
+                f"吧名：{forum}\n标题：{title}\n\n{content}", encoding="utf-8"
+            )
+            print(f"[publisher] 已保存失败草稿：{fallback}")
+            return {"error": str(e), "forum": forum}
 
     # 真正发帖：优先走浏览器（贴吧已加浏览器行为签名校验，纯 requests 会被判定为机器人）
     if cfg.browser_mode:
@@ -1052,21 +1138,18 @@ def publish(
             )
         if not tbs:
             raise RuntimeError("无法获取 tbs（CSRF 令牌），请检查 BDUSS 是否有效")
-        # 配图：取前 2 张源站图片，下载后转存到贴吧图床，拿 pic_id 插入正文
+        # 配图：requests 老接口不解析 pic_id 标记（见 _format_content 实测说明），
+        # 因此走**外链图片 URL**方案：正文里放图片完整 URL，贴吧客户端自行渲染。
+        # 好处：不占用图床配额、不依赖编辑器 DOM、不产生难看的代码文字。
         images = []
-        for u in (image_urls or [])[:2]:
-            if not u:
-                continue
-            raw = download_image(u)
-            if not raw:
-                continue
-            up = upload_image(session, fid, raw, tbs=tbs)
-            if up:
-                images.append(up)
-        if images:
-            print(f"[publisher] 已上传 {len(images)} 张配图")
+        if image_urls:
+            print(
+                f"[publisher] 附图 {len(image_urls)} 张（外链 URL 方式，"
+                "贴吧客户端会自行渲染）"
+            )
         time.sleep(random.uniform(1, max(1.0, cfg.delay_seconds)))
-        res = post_thread(session, fid, forum, title, content, tbs, images=images)
+        res = post_thread(session, fid, forum, title, content, tbs,
+                          images=images, image_urls=image_urls)
         print(f"[publisher] 发帖响应：{res}")
         ok, why = _judge_post_response(res)
         print(f"[publisher] {'✅ 发帖成功：' if ok else '❌ 发帖失败：'}{why}")

@@ -2,4 +2,6 @@ feedparser>=6.0
 requests>=2.31
 pyyaml>=6.0
 python-dotenv>=1.0
-playwright>=1.40
+# 移动端客户端通道（IMAGE_MODE=app）需要：aiotieba 登录取风控字段，protobuf 发帖序列化
+aiotieba>=4.8.0
+protobuf>=4.21

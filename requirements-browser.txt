@@ -1,0 +1,4 @@
+# 浏览器发帖备用通道（BROWSER_MODE=1）和一键登录（login_helper.py）才需要。
+# 平时只用 requests 通道发帖的话，可以不装这一组。
+-r requirements.txt
+playwright>=1.40
