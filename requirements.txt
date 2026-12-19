@@ -3,5 +3,7 @@ requests>=2.31
 pyyaml>=6.0
 python-dotenv>=1.0
 # 移动端客户端通道（IMAGE_MODE=app）需要：aiotieba 登录取风控字段，protobuf 发帖序列化
-aiotieba>=4.8.0
+# aiotieba 4.8.0 与 4.9.0 均已实测通过（4.9.x 把 Account.z_id 改名为 zid，
+# 代码已兼容两种命名，见 tieba_app._acc_get）。
+aiotieba>=4.8.0,<5.0
 protobuf>=4.21

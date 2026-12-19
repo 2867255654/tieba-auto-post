@@ -149,6 +149,18 @@ def _cookie_field(name: str) -> str:
     return ""
 
 
+def _acc_get(acc, *names: str) -> str:
+    """按顺序取 Account 上第一个存在的属性（兼容 aiotieba 各版本的命名差异）。
+
+    例：z_id（4.8.x）→ zid（4.9.x）。
+    """
+    for name in names:
+        val = getattr(acc, name, None)
+        if val:
+            return str(val)
+    return ""
+
+
 class TiebaAppError(RuntimeError):
     """客户端通道错误"""
 
@@ -249,6 +261,7 @@ class TiebaAppClient:
                 acc = client.account
                 for init_name in (
                     "_Client__init_z_id",
+                    "_Client__init_zid",
                     "_Client__init_client_id",
                     "_Client__init_sample_id",
                 ):
@@ -268,7 +281,8 @@ class TiebaAppClient:
                     pass
 
                 return {
-                    "z_id": acc.z_id or "",
+                    # aiotieba 4.9.x 把 z_id 改名成 zid，这里兼容两个版本
+                    "z_id": _acc_get(acc, "z_id", "zid"),
                     "client_id": acc.client_id or "",
                     "sample_id": acc.sample_id or "",
                     "tbs": acc.tbs or "",
