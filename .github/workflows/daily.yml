@@ -47,6 +47,11 @@ jobs:
           FORUM_NAMES: ${{ vars.FORUM_NAMES || '抗压背锅吧' }}
           TOP_N: ${{ vars.TOP_N || '8' }}
           MAX_AGE_HOURS: ${{ vars.MAX_AGE_HOURS || '24' }}
+          # 内容主题（默认=游戏；换主题时在 Variables 里改这三项）
+          # 例：TOPIC_NAME=数码  SOURCES_FILE=sources_digital.yaml  TOPIC_KEYWORDS=数码,手机,电脑,...
+          TOPIC_NAME: ${{ vars.TOPIC_NAME || '游戏' }}
+          TOPIC_KEYWORDS: ${{ vars.TOPIC_KEYWORDS || '游戏,手游,端游,主机,Steam,PS5,电竞,版号,发售,上线,公测,联动,赛事,独立游戏,游戏公司,更新,补丁,DLC' }}
+          SOURCES_FILE: ${{ vars.SOURCES_FILE || 'sources.yaml' }}
           # RSSHub 实例：逗号分隔、从左到右依次尝试。rsshub.app 官方实例常限流/超时，故放备选
           RSSHUB_BASE: ${{ vars.RSSHUB_BASE || 'https://rsshub.liumingye.cn,https://rsshub.app' }}
           DELAY_SECONDS: ${{ vars.DELAY_SECONDS || '3' }}
