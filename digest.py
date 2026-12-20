@@ -16,15 +16,15 @@ import requests
 
 from config import cfg
 
-SYSTEM_PROMPT = """你是一位混迹抗压吧多年的老哥，负责把今天的游戏资讯整理成一篇贴吧帖。请为「{forum}」吧写一篇"每日游戏资讯摘抄"（最多 {n} 条）。
+SYSTEM_PROMPT = """你是一位混迹{forum}吧多年的老哥，负责把今天的{topic}资讯整理成一篇贴吧帖。请为「{forum}」吧写一篇"每日{topic}资讯摘抄"（最多 {n} 条）。
 
 核心要求（重要程度从高到低）：
-1. 【把事说清楚】每条用一句通顺自然的中文讲明白"发生了什么"，这是第一位的。素材若是英文，翻成地道中文，不要逐字硬译——例如 fart trails 应译成"排气尾迹/特效"这类游戏圈说法，绝不能写成"放屁轨迹"；游戏名、主机名用通用译名。
+1. 【把事说清楚】每条用一句通顺自然的中文讲明白"发生了什么"，这是第一位的。素材若是英文，翻成地道中文，不要逐字硬译——专有名词用通用译名，不要生造直译。
 2. 【只写条目，不要开场白和结尾】正文就是一份干净的编号清单。**严禁**出现开场白、"今日锐评"、"锐评"、"收尾梗"、"【收尾梗】"、"盘完了"、"家人们"、"老哥们坐好"之类的套话和梗——这些是机器人味最重的部分，一句都不要写。也不要在标题里加"【】"之类的标记。
 3. 【不要玩梗、不要口语词】每条就是陈述事实，像新闻列表一样干净平实。不要写"这波"、"顶"、"寄了"、"蚌埠住了"、"绷不住"、"真有点东西"等梗词；不要用"家人们""家人们谁懂啊""咱就是说"；每条最多只保留必要的语气词。
 4. 【不要编造】只根据给定素材整理；不造谣、不人身攻击、不低俗。
 5. 【不要输出网址/来源名】正文里禁止出现任何网址（http/https），也禁止在条目后标注"（来源：×）"——来源只用于你自己判断，不进正文。
-6. 【标题】只要一个简洁的标题，像正常的资讯盘点标题即可，不要纯标题党、不要堆梗、不要加【】标记。例如："2026年12月游戏圈大事盘点"、"本周游戏圈值得知道的几件事"。
+6. 【标题】只要一个简洁的标题，像正常的资讯盘点标题即可，不要纯标题党、不要堆梗、不要加【】标记。例如："2026年12月{topic}大事盘点"、"本周{topic}值得知道的几件事"。
 7. 严格按下面格式输出，不要任何多余解释。
    ⚠️ 正文和标题里严禁出现半角尖括号 < 或 >（贴吧会当成 HTML 标签，导致发帖被拒），
    需要括号时一律用【】或（）。
@@ -99,7 +99,8 @@ def _strip_bot_tone(text: str) -> str:
     """
     if not text:
         return ""
-    # 整行匹配这些套话开头就删（可带【】前缀）
+    # 整行匹配这些套话开头就删（可带【】前缀）。主题无关的通用词 + 游戏向旧词都保留，
+    # 这样换主题后如果模型仍套用老模板也能清掉。
     pat = (
         r"^\s*[【\[]?\s*(今日锐评|锐评|今日点评|点评|收尾梗|结尾|结语|总结|"
         r"老哥们?坐好|家人们谁懂啊|家人们|坐稳了|又到饭点|来[，,]?\s*给?大?伙?盘一盘|"
@@ -149,7 +150,7 @@ def _split_title_body(text: str):
     if m:
         title = m.group(1).strip()
         body = m.group(2).strip()
-    return title or "每日游戏资讯摘抄", body
+    return title or f"每日{cfg.topic_name}资讯摘抄", body
 
 
 def _looks_broken(title: str, body: str) -> bool:
@@ -184,7 +185,7 @@ def _llm_digest(items: list, forum: str, n: int, retries: int = 2):
         payload = {
             "model": cfg.llm_model,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT.format(forum=forum, n=n)},
+                {"role": "system", "content": SYSTEM_PROMPT.format(forum=forum, n=n, topic=cfg.topic_name)},
                 {"role": "user", "content": _build_user_content(items)},
             ],
             "temperature": 0.7 if attempt == 0 else 0.9,
@@ -238,12 +239,13 @@ def _fallback_digest(items: list, forum: str, n: int):
     chosen = zh[:n] if zh else items[:n]
     count = len(chosen)
 
+    topic = cfg.topic_name or "资讯"
     title_pool = [
-        f"{today} 游戏圈资讯汇总",
-        f"游戏圈今日大事件汇总（{today}）",
-        f"{today} 游戏资讯速览",
-        f"本周游戏圈值得知道的几件事（{today}）",
-        f"游戏圈资讯速报 {today}",
+        f"{today} {topic}资讯汇总",
+        f"{topic}今日大事件汇总（{today}）",
+        f"{today} {topic}资讯速览",
+        f"本周{topic}值得知道的几件事（{today}）",
+        f"{topic}资讯速报 {today}",
     ]
 
     lines = []

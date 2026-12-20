@@ -129,7 +129,7 @@ def main():
         )
     mode = "发帖" if (cfg.post_mode and has_login and not demo) else "草稿预览"
     pick_desc = "随机1吧" if not pick_all else f"全{len(target_forums)}吧"
-    print(f"=== 贴吧游戏资讯摘抄 | 目标：{pick_desc} | 模式：{mode} ===")
+    print(f"=== 贴吧{cfg.topic_name}资讯摘抄 | 目标：{pick_desc} | 模式：{mode} ===")
 
     items = SAMPLE_ITEMS if demo else collect()
     print(f"[collect] 命中 {len(items)} 条")

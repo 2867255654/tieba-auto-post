@@ -106,11 +106,37 @@ class Config:
     #          客户端原生解析成图片。**唯一实测可用的带图方式**，需要 BDUSS。
     image_mode: str = (os.getenv("IMAGE_MODE") or "off").strip().lower() or "off"
 
+    # ===== 内容主题（想发别的主题时改这里，不用改代码）=====
+    # TOPIC_NAME：主题名，会写进标题和提示词。例：游戏 / 数码 / 影视 / 科技 / 财经
+    topic_name: str = os.getenv("TOPIC_NAME", "游戏").strip() or "游戏"
+    # TOPIC_KEYWORDS：打分关键词（逗号分隔）。采集中文新闻时，标题/摘要命中
+    # 这些词的条目加分排前。想换主题就换成对应领域的关键词。
+    # 留空 = 不做关键词过滤（所有源条目都进候选，适合垂直媒体源）。
+    topic_keywords: list = field(
+        default_factory=lambda: [
+            s.strip()
+            for s in (
+                os.getenv("TOPIC_KEYWORDS")
+                or "游戏,手游,端游,主机,Steam,PS5,电竞,版号,发售,上线,公测,联动,赛事,独立游戏,游戏公司,更新,补丁,DLC"
+            ).split(",")
+            if s.strip()
+        ]
+    )
+    # SOURCES_FILE：资讯源文件（默认 sources.yaml）。想用另一套源时，
+    # 复制 sources.yaml 改成新主题的源，再把这里指向它（如 sources_digital.yaml）。
+    sources_file: str = os.getenv("SOURCES_FILE", "sources.yaml").strip() or "sources.yaml"
+
     sources: list = field(default_factory=list)
 
 
 def load_sources(path: Path | None = None) -> list:
-    p = path or (ROOT / "sources.yaml")
+    p = path or (ROOT / cfg.sources_file) if path is None else path
+    if not p.is_absolute():
+        p = ROOT / str(p)
+    if not p.exists():
+        if p.name != "sources.yaml":
+            print(f"[config] 找不到源文件 {p}，回退默认 sources.yaml")
+            p = ROOT / "sources.yaml"
     if not p.exists():
         return []
     with open(p, encoding="utf-8") as f:

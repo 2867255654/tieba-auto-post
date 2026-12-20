@@ -24,17 +24,6 @@ HEADERS = {
     )
 }
 
-# 游戏相关度关键词（命中加分）
-GAME_KEYWORDS = [
-    "游戏", "手游", "端游", "主机", "Steam", "PS5", "PS4", "Xbox", "Switch",
-    "任天堂", "英雄联盟", "LOL", "原神", "王者荣耀", "永劫无间", "蛋仔派对",
-    "二次元", "崩坏", "米哈游", "腾讯游戏", "网易游戏", "版号", "发售", "上线",
-    "公测", "更新", "补丁", "DLC", "联动", "电竞", "战队", "赛事", "暴雪",
-    "Riot", "育碧", "卡普空", "索尼", "微软", "虚幻", "Unity", "独立游戏",
-    "主播", "开服", "停运", "买断", "内购", "抽卡", "皮肤", "赛季",
-]
-
-
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -142,6 +131,12 @@ def _dedupe(items: list) -> list:
     return out
 
 
+# 相关度关键词（命中加分）。来源：config.cfg.topic_keywords（.env 的 TOPIC_KEYWORDS）。
+# 换主题时改 .env 即可，不用动代码。
+def _keywords() -> list:
+    return list(cfg.topic_keywords or [])
+
+
 def _score(it: dict) -> float:
     # 无时间戳条目：年龄不可知，给低分沉底（旧逻辑当"刚发布"会顶到榜首，混进旧闻）
     published = it.get("published")
@@ -149,14 +144,14 @@ def _score(it: dict) -> float:
         return 1.0
     age_h = (_now() - published).total_seconds() / 3600
     s = max(0.0, float(cfg.max_age_hours) - age_h)  # 新鲜度
-    # 游戏垂直媒体源（无论中英文）条目即游戏相关，给基础分，避免被语言过滤
+    # 垂直媒体源（无论中英文）条目天然与主题相关，给基础分，避免被语言过滤
     if it.get("game_source"):
         s += 6.0
     text = it["title"] + it["summary"]
     # 中文优先：中文源条目排在英文源前面（英文源仍会经 LLM 翻译成中文，但中文原生更贴吧友）
     if re.search(r"[\u4e00-\u9fff]", text):
         s += 8.0
-    for kw in GAME_KEYWORDS:
+    for kw in _keywords():
         if kw.lower() in text.lower():
             s += 3.0
     return s
@@ -179,7 +174,7 @@ def collect() -> list:
     for src in cfg.sources:
         stype = src.get("type", "rss")
         name = src.get("name", "unknown")
-        game_source = bool(src.get("game_source", False))
+        game_source = bool(src.get("topic_source", src.get("game_source", False)))
         if stype == "rss":
             url = src.get("url", "")
             if url:

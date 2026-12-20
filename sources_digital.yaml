@@ -1,0 +1,78 @@
+# 数码资讯来源配置（配合 .env 里 SOURCES_FILE=sources_digital.yaml 使用）
+#
+# 用法：
+#   1. .env 里设置：
+#        FORUM_NAMES=数码        （要发到哪个吧）
+#        TOPIC_NAME=数码         （主题名，影响标题/提示词）
+#        TOPIC_KEYWORDS=数码,手机,电脑,芯片,发布,评测,...（打分关键词）
+#        SOURCES_FILE=sources_digital.yaml
+#   2. 跑 python main.py（或双击 run_local.bat）
+#
+# 字段说明（与 sources.yaml 相同）：
+#   type=rss    直接 RSS 地址
+#   type=rsshub 由 RSSHUB_BASE + route 拼出
+#   topic_source: true  -> 该源是本主题垂直媒体，条目天然相关，打分给基础分
+#                          （旧字段名 game_source 仍然兼容）
+#
+# ★ 下面每个直连地址都实测过能抓到条目（2026-12-19）。
+#   RSSHub 公共实例（rsshub.app 等）对科技站路由常返回非 RSS 内容，解析失败，
+#   所以本文件优先用直连 RSS，不依赖 RSSHub。
+#
+# 想发别的主题？照这个文件的样子换源即可：影视 / 汽车 / 财经 / 体育 / 模型手办……
+
+sources:
+  # —— 国内（中文，直连 RSS；不依赖 RSSHub，最稳定）——
+  - name: IT之家
+    type: rss
+    url: https://www.ithome.com/rss/
+    topic_source: true
+  - name: 爱范儿
+    type: rss
+    url: https://www.ifanr.com/feed
+    topic_source: true
+  - name: 少数派
+    type: rss
+    url: https://sspai.com/feed
+    topic_source: true
+  - name: 雷科技
+    type: rss
+    url: https://www.leikeji.com/rss
+    topic_source: true
+  - name: 钛媒体
+    type: rss
+    url: https://www.tmtpost.com/rss.xml
+    topic_source: true
+  - name: cnBeta
+    type: rss
+    url: https://www.cnbeta.com.tw/backend.php
+    topic_source: true
+
+  # —— 海外数码媒体（英文；GitHub 海外 runner 稳定可达）——
+  - name: The Verge
+    type: rss
+    url: https://www.theverge.com/rss/index.xml
+    topic_source: true
+  - name: Engadget
+    type: rss
+    url: https://www.engadget.com/rss.xml
+    topic_source: true
+  - name: Ars Technica
+    type: rss
+    url: https://feeds.arstechnica.com/arstechnica/index
+    topic_source: true
+  - name: TechCrunch
+    type: rss
+    url: https://techcrunch.com/feed/
+    topic_source: true
+  - name: Gizmodo
+    type: rss
+    url: https://gizmodo.com/rss
+    topic_source: true
+
+  # —— 待确认（公共实例返回非 RSS，解析失败，需要自建 RSSHub 才可用）——
+  # - name: 中关村在线
+  #   type: rsshub
+  #   route: /zol/news
+  # - name: 快科技
+  #   type: rsshub
+  #   route: /mydrivers/news
