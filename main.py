@@ -28,7 +28,7 @@ from pathlib import Path
 import requests
 
 from collector import SAMPLE_ITEMS, collect
-from config import cfg, OUTPUT_DIR, ROOT
+from config import cfg, OUTPUT_DIR
 from digest import generate_digest
 from publisher import publish
 
@@ -118,15 +118,9 @@ def main():
     else:
         target_forums = [random.choice(cfg.forum_names)]
 
-    # 登录态：客户端通道（IMAGE_MODE=app）需要 BDUSS；
-    # 网页/浏览器通道用 COOKIE_STRING（推荐）/ BDUSS / 浏览器登录态文件。
-    # 【修正】旧逻辑只看 BDUSS，只配 COOKIE_STRING 时会误判为"未登录"而只存草稿。
-    if cfg.image_mode == "app":
-        has_login = bool(cfg.bduss)
-    else:
-        has_login = bool(
-            cfg.bduss or cfg.cookie_string or (ROOT / ".auth_state.json").exists()
-        )
+    # 登录态：客户端通道（唯一通道）用 BDUSS 登录取风控字段（aiotieba）。
+    # COOKIE_STRING 里含 BDUSS 时 TiebaAppClient 会兜底取到。
+    has_login = bool(cfg.bduss or cfg.cookie_string)
     mode = "发帖" if (cfg.post_mode and has_login and not demo) else "草稿预览"
     pick_desc = "随机1吧" if not pick_all else f"全{len(target_forums)}吧"
     print(f"=== 贴吧{cfg.topic_name}资讯摘抄 | 目标：{pick_desc} | 模式：{mode} ===")
@@ -149,16 +143,9 @@ def main():
     will_post = mode == "发帖"
     results = {}
     titles = {}
-    # 配图：由 IMAGE_MODE 决定（off / url / app）。
-    #   off = 不带图（默认）
-    #   url = 正文末尾放外链图片 URL —— 服务端只当文本存，客户端可能不渲染；
-    #         且实测会触发贴吧删帖（外链=广告嫌疑），不推荐。
-    #   app = 走移动端客户端通道（IMAGE_MODE=app）：图片上传到客户端图床拿 pic_id，
-    #         正文插 #(pic,...) 标记，客户端原生解析成图片。**唯一实测可用的带图方式**。
-    # 兼容旧开关：ENABLE_IMAGES=1 等价于 IMAGE_MODE=url。
+    # 配图：IMAGE_MODE=app → 带图（图片上传客户端图床拿 pic_id，正文插 #(pic,...) 标记）；
+    #       IMAGE_MODE=off → 不带图。两条都走客户端通道。
     image_mode = cfg.image_mode
-    if os.getenv("ENABLE_IMAGES", "0") == "1" and image_mode == "off":
-        image_mode = "url"
     try:
         max_images = max(0, int(os.getenv("IMAGE_COUNT", "2")))
     except ValueError:

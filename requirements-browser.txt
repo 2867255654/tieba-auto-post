@@ -1,4 +1,4 @@
-# 浏览器发帖备用通道（BROWSER_MODE=1）和一键登录（login_helper.py）才需要。
-# 平时只用 requests 通道发帖的话，可以不装这一组。
+# 只有「一键登录 login_helper.py」才需要这一组（它用 Playwright 开浏览器登录取 Cookie）。
+# 发帖走 tieba_app 客户端通道，不需要浏览器，也不需要装 playwright。
 -r requirements.txt
 playwright>=1.40

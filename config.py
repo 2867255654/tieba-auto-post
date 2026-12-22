@@ -54,17 +54,8 @@ class Config:
     # 发帖开关：默认 False（草稿预览），绝不自动发帖
     post_mode: bool = os.getenv("POST_MODE", "0") in ("1", "true", "True", "yes")
 
-    # ===== 浏览器发帖（Playwright）—— 默认关闭，保留为备用通道 =====
-    # 主路线仍是原生 requests 发帖。若哪天 requests 又被贴吧风控卡死，
-    # 把 BROWSER_MODE 设为 1 即可切到「真实 Chrome 模拟点击」通道（需装 playwright）。
-    browser_mode: bool = os.getenv("BROWSER_MODE", "0") in ("1", "true", "True", "yes")
-    # 是否无头运行。默认有头（headless=0）—— 百度对无头浏览器有检测，
-    # 有头模式更接近真人操作，成功率更高；无头仅用于调试/服务器环境。
-    browser_headless: bool = os.getenv("BROWSER_HEADLESS", "0") in ("1", "true", "True", "yes")
-    # Chrome 可执行通道：chrome / msedge / 留空（用 Playwright 自带 chromium）
-    browser_channel: str = os.getenv("BROWSER_CHANNEL", "chrome")
     # 从浏览器 F12 整串复制的 Cookie（含 BDUSS / STOKEN / BAIDUID 等）。
-    # 填了它就用它，最完整；留空则用下面的 BDUSS / STOKEN / BAIDUID 组合。
+    # 主要给 get_fid 的网页请求做 Cookie，以及给 TiebaAppClient 的 BDUSS 兜底。
     cookie_string: str = os.getenv("COOKIE_STRING", "")
 
     # 每天摘抄条数 / 资讯时间窗口（小时）
@@ -86,9 +77,6 @@ class Config:
         ]
     )
 
-    # 发帖前随机延迟上限（秒），降低风控命中
-    delay_seconds: float = float(os.getenv("DELAY_SECONDS", "3"))
-
     # 运行结果通知（webhook POST，支持 Server酱/钉钉/飞书机器人等）。
     # WEBHOOK_MODE：off=不通知（默认）；failure=只在发帖失败时通知；always=成败都通知。
     # WEBHOOK_URL 留空则无论如何都不通知。
@@ -99,12 +87,10 @@ class Config:
     # 设 0 关闭清理。
     output_retain_days: int = int(os.getenv("OUTPUT_RETAIN_DAYS", "30"))
 
-    # 配图模式：
-    #   off  = 不带图（默认）
-    #   url  = 正文末尾放外链图片 URL —— 服务端只当文本存；实测会触发删帖，不推荐
-    #   app  = 移动端客户端通道：图片上传到客户端图床，正文插 #(pic,...) 标记，
-    #          客户端原生解析成图片。**唯一实测可用的带图方式**，需要 BDUSS。
-    image_mode: str = (os.getenv("IMAGE_MODE") or "off").strip().lower() or "off"
+    # 配图开关：
+    #   app = 带配图（默认）：图片上传客户端图床，正文插 #(pic,...) 标记，客户端原生解析
+    #   off = 不带图，只发文字（走同一客户端通道）
+    image_mode: str = (os.getenv("IMAGE_MODE") or "app").strip().lower() or "app"
 
     # ===== 内容主题（想发别的主题时改这里，不用改代码）=====
     # TOPIC_NAME：主题名，会写进标题和提示词。例：游戏 / 数码 / 影视 / 科技 / 财经

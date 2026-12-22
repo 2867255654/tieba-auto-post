@@ -12,8 +12,7 @@
     → 回到命令行按回车 → 完成。
 
 产出：
-    .env 里的 COOKIE_STRING=...（完整 Cookie，requests 发帖路线直接可用）
-    .auth_state.json（浏览器通道用的登录态，BROWSER_MODE=1 时生效）
+    .env 里的 COOKIE_STRING=...（完整 Cookie；客户端通道会从里面取 BDUSS）
 """
 import sys
 from pathlib import Path
@@ -25,7 +24,6 @@ except ImportError:
     sys.exit(1)
 
 ROOT = Path(__file__).resolve().parent
-STATE = ROOT / ".auth_state.json"
 ENV = ROOT / ".env"
 
 # 优先挑选这些关键 Cookie（其余也一并写入，多多益善）
@@ -112,10 +110,6 @@ def main():
 
         # 2) 提取完整 Cookie 并保存
         cookie_str = _build_cookie_string(ctx.cookies())
-        try:
-            ctx.storage_state(path=str(STATE))
-        except Exception:  # noqa: BLE001
-            pass
         browser.close()
 
     print()
@@ -130,7 +124,6 @@ def main():
         n = cookie_str.count("=")
         if _write_env_cookie(cookie_str):
             print(f"已写入 .env → COOKIE_STRING（{len(cookie_str)} 字符，含 {n} 个字段）")
-        print(f"已保存浏览器登录态 → {STATE.name}")
     else:
         print("未取到任何 Cookie，未写入 .env")
 
